@@ -1,6 +1,6 @@
 import { COLORS } from './reader/marks.js'
 
-const order = n => [n.section ?? n.page ?? 0, n.type === 'text' ? n.fraction : (n.rects?.[0]?.[1] ?? n.path?.[0]?.[1] ?? 0), n.created]
+const order = n => [n.section ?? n.page ?? 0, n.type === 'text' ? n.fraction : ((n.box ?? n.rects?.[0])?.[1] ?? n.path?.[0]?.[1] ?? 0), n.created]
 export const byPlace = (a, b) => {
   const x = order(a), y = order(b)
   return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]
@@ -12,8 +12,9 @@ export function toMarkdown(book, notes) {
   const marks = notes.filter(n => n.type !== 'bookmark').sort(byPlace)
   const stars = marks.filter(n => n.star)
   const line = n => {
-    const text = n.text ? `> ${n.text}` : `> (marcação na página ${n.page})`
-    return [text, '>', `> — ${[COLORS[n.color]?.label, placeOf(n)].filter(Boolean).join(' · ')}`, n.note && `\n**Nota:** ${n.note}`, ''].filter(x => x !== undefined && x !== '' && x !== false && x !== null).join('\n') + '\n'
+    const hand = n.type === 'ink'
+    const text = n.type === 'typed' ? `**Escrito na página:** ${n.text}\n` : n.text ? `> ${n.text}` : `> (${hand ? 'anotação à mão' : 'marcação'} na página ${n.page})`
+    return [text, '>', `> — ${[COLORS[n.color]?.label, placeOf(n)].filter(Boolean).join(' · ')}`, n.note && `\n**Nota:** ${n.note}`, n.draw && '\n*(tem anotação à mão no app)*', ''].filter(x => x !== undefined && x !== '' && x !== false && x !== null).join('\n') + '\n'
   }
   if (stars.length) out.push('## ★ Trechos-chave', '', ...stars.map(line))
   let label = null

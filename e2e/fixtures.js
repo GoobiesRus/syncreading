@@ -20,7 +20,7 @@ export function epub({ title = 'Livro de Teste', chapters = 4, encryption, rtl =
   })
 }
 
-export function pdf({ pages = 12, text = true } = {}) {
+export function pdf({ pages = 12, text = true, links = false } = {}) {
   const objs = []
   const kids = Array.from({ length: pages }, (_, i) => `${4 + i * 2} 0 R`).join(' ')
   objs[1] = '<</Type/Catalog/Pages 2 0 R>>'
@@ -29,7 +29,7 @@ export function pdf({ pages = 12, text = true } = {}) {
   for (let i = 0; i < pages; i++) {
     const lines = Array.from({ length: 30 }, (_, l) => `BT /F1 14 Tf 60 ${740 - l * 22} Td (${Array.from({ length: 7 }, (_, w) => word(i * 1000 + l * 7 + w)).join(' ')}) Tj ET`)
     const s = text ? lines.join('\n') : `0.8 g 60 400 400 300 re f 0 g ${60 + i * 10} 100 80 80 re f`
-    objs[4 + i * 2] = `<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F1 3 0 R>>>>/Contents ${5 + i * 2} 0 R>>`
+    objs[4 + i * 2] = `<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F1 3 0 R>>>>/Contents ${5 + i * 2} 0 R${links && i === 1 ? '/Annots[<</Type/Annot/Subtype/Link/Rect[60 700 300 760]/Border[0 0 0]/Dest[12 0 R/Fit]>><</Type/Annot/Subtype/Link/Rect[60 60 300 90]/Border[0 0 0]/A<</S/URI/URI(https://exemplo.invalid/)>>>>]' : ''}>>`
     objs[5 + i * 2] = `<</Length ${s.length}>>stream\n${s}\nendstream`
   }
   let out = '%PDF-1.4\n'

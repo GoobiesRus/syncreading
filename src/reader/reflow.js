@@ -11,6 +11,7 @@ const FONTS = {
 const css = (p, theme) => `
   @namespace epub "http://www.idpf.org/2007/ops";
   html { color-scheme: ${theme.dark ? 'dark' : 'light'}; font-size: ${p.size}% !important; }
+  html { touch-action: pan-x pan-y; }
   html, body { background: transparent !important; color: ${theme.ink} !important; }
   ${theme.id === 'light' ? '' : `body * { color: inherit !important; background-color: transparent !important; border-color: currentColor; }`}
   a:any-link { color: ${theme.link} !important; }
@@ -245,6 +246,11 @@ export class ReflowReader extends EventTarget {
     for (const { doc } of this.view.renderer.getContents()) doc?.documentElement.classList.toggle('marking', on)
   }
   setPenMarks(on) { this.#penMarks = on }
+  /** No modo de escrita, um toque escolhe a palavra que recebe a anotação. */
+  setWriting(on) { this.#writing = Boolean(on) }
+  #writing = false
+  /** Pinça que não mudou a letra: o primeiro dedo pode ter deixado a página entre duas. */
+  settle() { const r = this.view.renderer; if (!r.scrolled) r.snap?.(0, 0) }
 
   putNote(n) { this.#notes.set(n.id, n); this.#draw(n) }
   dropNote(id) {
@@ -332,7 +338,24 @@ export class ReflowReader extends EventTarget {
     win.addEventListener('keydown', e => this.#emit('key', e))
 
     if (this.canMark) {
+      let pinch = null
+      const spread = t => Math.hypot(t[0].screenX - t[1].screenX, t[0].screenY - t[1].screenY)
+      // pinça muda o tamanho da letra, que fica guardado; o zoom do navegador se perderia ao sair
+      const pinchTouch = e => {
+        if (e.type === 'touchstart' && e.touches.length === 2 && !this.#stroke && !this.#marking) pinch = { d: spread(e.touches), k: 1 }
+        if (!pinch) return false
+        if (e.type === 'touchmove' && e.touches.length === 2) this.#emit('pinch', { k: pinch.k = spread(e.touches) / pinch.d })
+        if (!e.touches.length) {
+          if (e.type === 'touchend') this.#emit('pinch', { k: pinch.k, done: true })
+          pinch = null
+          this.#suppressClick = Date.now()
+        }
+        e.stopImmediatePropagation()
+        if (e.cancelable) e.preventDefault()
+        return true
+      }
       const blockTouch = e => {
+        if (pinchTouch(e)) return
         if (e.type === 'touchstart') {
           this.#blocked ||= Boolean(this.#stroke || this.#marking)
           if (this.#stroke) this.#stroke.touch = true
@@ -401,6 +424,11 @@ export class ReflowReader extends EventTarget {
       const hit = [...this.#drawn].findLast(([, m]) => inside(m.rects, x, y))
       const link = target?.closest?.('a[href]')
       if (hit) this.#emit('note', { id: hit[0], x: p.x, y: p.y })
+      else if (this.#writing) {
+        const c = caretAt(doc, x, y)
+        const n = c && this.#toNote(strokeRange(doc, c, c), index, this.#color)
+        if (n) this.#emit('annotate', n)
+      }
       else if (this.#marking) return
       else if (link) link.click()
       else this.#emit('tap', p)

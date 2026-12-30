@@ -7,6 +7,7 @@ export const THEMES = {
 export const DEFAULTS = {
   theme: 'auto', size: 110, line: 1.55, margin: 6, font: 'book', justify: true, columns: 2, flow: 'pages',
   animate: true, fit: 'page', invertPDF: true, penMarks: true, color: 'yellow', wakeLock: true,
+  ink: 'ink-blue', inkSize: 1, writeTool: 'pen', penOnly: null,
 }
 export const themeOf = p => THEMES[p.theme] ?? THEMES[matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light']
 export function applyTheme(p) {

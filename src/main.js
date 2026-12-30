@@ -208,6 +208,7 @@ class App extends EventTarget {
     for (const { k } of this.store.list(`note:${id}:`)) await this.store.remove(k)
     for (const k of [`book:${id}`, `pos:${id}`, `cover:${id}`]) await this.store.remove(k)
     await this.store.backend.delFile(id)
+    try { localStorage.removeItem(`syncreading:view:${id}`) } catch { /* opcional */ }
     if (this.connected && b?.uploaded) this.call('deleteFile', { id }).catch(e => toast(this.explain(e, 'O livro saiu da estante, mas o arquivo continua no Drive.')))
   }
 }

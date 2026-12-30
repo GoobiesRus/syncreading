@@ -2,7 +2,13 @@ import { bookTime, byPlace, dayKey, placeOf, timeLeft, toMarkdown } from '../not
 import { applyTheme, themeOf, THEMES } from '../prefs.js'
 import { uid } from '../store.js'
 import { confirmBox, dialog, duration, el, icon, iconButton, percent, saveFile, toast } from '../ui.js'
+import { INKS, inkHex, inkPad, SIZES, thumb } from './ink.js'
 import { COLORS } from './marks.js'
+
+/** O enquadramento é de cada aparelho: não sincroniza, e grava na hora, mesmo com o app sendo fechado. */
+const viewKey = id => `syncreading:view:${id}`
+const loadView = id => { try { return JSON.parse(localStorage.getItem(viewKey(id))) } catch { return null } }
+export const hexOf = n => COLORS[n.color]?.hex ?? (INKS[n.color] ? inkHex(n.color) : undefined)
 
 /** Tela de leitura. Devolve uma função que fecha tudo. */
 export async function openReader(app, id, root) {
@@ -43,7 +49,12 @@ export async function openReader(app, id, root) {
     const p = !closed && store.get(`book:${id}`) && reader.position()
     if (p) return store.put(posKey, { ...p, at: store.clock(), by: store.device.name })
   }
-  const flush = () => { if (pending) savePosition() }
+  const saveView = () => {
+    if (!closed && ready && reader.view) try { localStorage.setItem(viewKey(id), JSON.stringify(reader.view)) } catch { /* sem espaço */ }
+  }
+  let ready = false
+  let commitOpen = null // grava o que está sendo digitado, sem fechar a janela
+  const flush = () => { commitOpen?.(); saveView(); if (pending) savePosition() }
   const where = p => p.type === 'page' ? `página ${p.page}` : `${percent(p.fraction)}${p.label ? `, ${p.label}` : ''}`
 
   async function follow(p, announce) {
@@ -62,7 +73,7 @@ export async function openReader(app, id, root) {
     if (source !== 'local' && keys.includes(posKey)) {
       const p = store.get(posKey)
       if (!p) return
-      if (Date.now() - lastMove > 60000) follow(p, true)
+      if (!writing && !document.querySelector('dialog[open]') && Date.now() - lastMove > 60000) follow(p, true)
       else offer(p)
     }
     if (source !== 'local' && keys.some(k => k.startsWith(notePrefix))) {
@@ -120,12 +131,13 @@ export async function openReader(app, id, root) {
   const chrome = v => { shell.classList.toggle('chrome', v ?? !shell.classList.contains('chrome')); hidePop() }
   const status = el('span.sync-state')
   const onStatus = () => app.renderStatus(status)
-  const markBtn = iconButton('pen', 'Marca-texto', () => setMarking(!marking), 'mark-toggle')
+  const writeBtn = iconButton('pen', 'Escrever', () => setWriting(!writing), 'write-toggle')
+  const markBtn = iconButton('marker', 'Marca-texto', () => setMarking(!marking), 'mark-toggle')
   const bookmarkBtn = iconButton('bookmark', 'Marcar esta página', toggleBookmark)
   const top = el('header.bar.top', {},
     iconButton('back', 'Voltar à biblioteca', () => { location.hash = '#/' }),
     el('div.bar-title', {}, el('strong', {}, book.title), status),
-    markBtn, bookmarkBtn,
+    markBtn, writeBtn, bookmarkBtn,
     iconButton('search', 'Buscar no livro', () => openPanel('search')),
     iconButton('list', 'Sumário e marcações', () => openPanel('toc')),
     iconButton('text', 'Aparência', openAppearance))
@@ -145,6 +157,7 @@ export async function openReader(app, id, root) {
   let marking = false
   function setMarking(on) {
     if (on && !reader.canMark) return toast('Este livro tem layout fixo e não aceita marcações.')
+    if (on) setWriting(false)
     marking = on
     reader.setMarking(on, app.prefs.color)
     markBtn.classList.toggle('on', on)
@@ -153,8 +166,102 @@ export async function openReader(app, id, root) {
     if (on) chrome(false)
   }
 
+  /* ---------- escrever ---------- */
+
+  let writing = false, group = null, history = []
+  const paged = reader.kind === 'paged'
+  const tools = paged ? [['pen', 'pen', 'Caneta'], ['text', 'type', 'Digitar texto'], ['eraser', 'eraser', 'Borracha']].map(([k, i, label]) => {
+    const b = iconButton(i, label, () => { app.setPrefs({ writeTool: k }); applyWriting() })
+    b.dataset.tool = k
+    return b
+  }) : []
+  const inkDots = paged ? Object.entries(INKS).map(([c, { hex, label }]) => el('button.swatch', { type: 'button', role: 'radio', title: label, 'aria-label': label, 'data-color': c, style: { background: hex }, onclick: () => {
+    app.setPrefs({ ink: c, ...app.prefs.writeTool === 'eraser' ? { writeTool: 'pen' } : {} })
+    applyWriting()
+  } })) : []
+  const sizeBtn = el('button.icon-btn.size', { type: 'button', onclick: () => { app.setPrefs({ inkSize: (app.prefs.inkSize + 1) % SIZES.length }); applyWriting() } }, el('i'))
+  const undoBtn = iconButton('undo', 'Desfazer', undo)
+  const writeBar = el('div.write-bar', { hidden: true },
+    paged ? [el('div.tools', { role: 'group', 'aria-label': 'Ferramenta' }, tools), el('div.swatches', { role: 'radiogroup', 'aria-label': 'Cor da tinta' }, inkDots), sizeBtn, undoBtn] : el('span.write-hint', {}, 'Toque na palavra onde quer anotar'),
+    el('button.btn', { type: 'button', onclick: () => setWriting(false) }, 'Pronto'))
+  function applyWriting() {
+    const { writeTool, ink, inkSize, penOnly } = app.prefs
+    if (paged) reader.setWriting(writing ? writeTool : null, { color: ink, width: SIZES[inkSize].pen, penOnly: Boolean(penOnly) })
+    else reader.setWriting(writing)
+    for (const b of tools) { b.classList.toggle('on', b.dataset.tool === writeTool); b.setAttribute('aria-pressed', b.dataset.tool === writeTool) }
+    for (const s of inkDots) s.setAttribute('aria-checked', s.dataset.color === ink)
+    sizeBtn.title = `Espessura: ${SIZES[inkSize].label.toLowerCase()}`
+    sizeBtn.setAttribute('aria-label', sizeBtn.title)
+    Object.assign(sizeBtn.firstChild.style, { width: `${6 + inkSize * 6}px`, height: `${6 + inkSize * 6}px`, background: inkHex(ink) })
+    undoBtn.disabled = !history.length
+  }
+  function setWriting(on) {
+    if (on === writing) return
+    if (on && !reader.canMark) return toast('Este livro tem layout fixo e não aceita anotações.')
+    if (on) setMarking(false)
+    writing = on
+    group = null
+    history = []
+    // cada traço é uma mudança: manda para o Drive em blocos
+    sync.calm = on && paged ? 12000 : 0
+    if (!on) sync.schedule(1500)
+    writeBar.hidden = !on
+    writeBtn.classList.toggle('on', on)
+    shell.classList.toggle('writing', on)
+    // a página encolhe só o bastante para a barra não cobrir o rodapé
+    shell.style.setProperty('--write-bar', on && paged ? `${writeBar.offsetHeight + 24}px` : '0px')
+    if (on) chrome(false)
+    applyWriting()
+  }
+  /** Grava uma mudança guardando como estava, para o Desfazer. */
+  function change(changes) {
+    history.push(changes.map(([nid]) => [nid, store.get(notePrefix + nid) ?? null]))
+    if (history.length > 100) history.shift()
+    writeAll(changes)
+  }
+  function writeAll(changes) {
+    for (const [nid, v] of changes) {
+      if (v) { if (!closed) reader.putNote(v); store.put(notePrefix + nid, v) }
+      else { if (!closed) reader.dropNote(nid); store.remove(notePrefix + nid) }
+    }
+    undoBtn.disabled = !history.length
+  }
+  function undo() {
+    const last = history.pop()
+    group = null
+    if (last) writeAll(last)
+  }
+  const base = () => ({ id: uid().slice(0, 12), star: false, note: '', created: store.clock() })
+  const union = ([a, b, c, d], [x, y, w, h]) => { const l = Math.min(a, x), t = Math.min(b, y); return [l, t, Math.max(a + c, x + w) - l, Math.max(b + d, y + h) - t] }
+  const near = ([a, b, c, d], [x, y, w, h]) => x < a + c + 0.12 && x + w > a - 0.12 && y < b + d + 0.05 && y + h > b - 0.05
+  reader.addEventListener('ink', ({ detail: { stroke, ...where } }) => {
+    active()
+    // traços seguidos e próximos formam uma anotação só
+    const old = group && Date.now() - group.at < 30000 && store.get(notePrefix + group.id)
+    const joins = old && old.page === where.page && old.color === app.prefs.ink && old.strokes.length < 120 && near(old.box, where.box)
+    const n = joins ? { ...old, strokes: [...old.strokes, stroke], box: union(old.box, where.box) }
+      : { ...base(), type: 'ink', text: '', color: app.prefs.ink, strokes: [stroke], rects: [], ...where }
+    group = { id: n.id, at: Date.now() }
+    change([[n.id, n]])
+  })
+  reader.addEventListener('erase', ({ detail }) => {
+    active()
+    change(detail.map(({ id: nid, strokes, box }) => { const n = store.get(notePrefix + nid); return [nid, n && strokes.length ? { ...n, strokes, box } : null] }))
+  })
+  reader.addEventListener('moved', ({ detail: { id: nid, box } }) => { const n = store.get(notePrefix + nid); if (n) change([[nid, { ...n, box }]]) })
+  reader.addEventListener('type', ({ detail }) => { active(); setTimeout(() => editTyped(null, detail)) })
+  reader.addEventListener('retype', ({ detail }) => { const n = store.get(notePrefix + detail.id); if (n) setTimeout(() => editTyped(n)) })
+  reader.addEventListener('annotate', ({ detail }) => { active(); setTimeout(() => editNote({ ...base(), ...detail, color: app.prefs.color }, true)) })
+  reader.addEventListener('pen', () => {
+    if (app.prefs.penOnly != null) return
+    app.setPrefs({ penOnly: true })
+    // ainda dentro do toque da caneta: não troca de modo no meio do traço
+    reader.setPenOnly(true)
+    toast('Agora a caneta escreve e o dedo rola e amplia. Para mudar: Aparência.', { ms: 6000, id: 'help' })
+  })
+
   const foot = el('div.foot-line')
-  const shell = el('div.reader', {}, host, foot, top, bottom, markBar, back)
+  const shell = el('div.reader', {}, host, foot, top, bottom, markBar, writeBar, back)
 
   function updateInfo(loc) {
     if (!sliding) slider.value = loc.fraction
@@ -166,11 +273,26 @@ export async function openReader(app, id, root) {
     updateBookmark()
   }
 
+  let seenPage = 0, pinchFrom = 0
+  reader.addEventListener('view', saveView)
+  reader.addEventListener('pinch', ({ detail: { k, done } }) => {
+    if (!reader.scrollable) return
+    active()
+    pinchFrom ||= app.prefs.size
+    const size = Math.min(240, Math.max(70, Math.round(pinchFrom * k / 5) * 5))
+    if (!done) return toast(`Letra: ${size}%`, { id: 'size', ms: 1500 })
+    pinchFrom = 0
+    if (size === app.prefs.size) return reader.settle()
+    app.setPrefs({ size })
+    refresh()
+  })
   reader.addEventListener('move', ({ detail: { user, location: loc } }) => {
     if (closed) return
     hidePop()
     updateInfo(loc)
+    if (paged && loc.page !== seenPage) { seenPage = loc.page; history = []; group = null; undoBtn.disabled = true }
     if (user) {
+      saveView()
       active()
       if (atResult && !panel) endSearch()
       const d = loc.fraction - (lastFraction ?? loc.fraction)
@@ -190,6 +312,7 @@ export async function openReader(app, id, root) {
     else chrome(true)
   })
   const onKey = e => {
+    if (writing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.target?.closest?.('input,textarea,dialog')) { e.preventDefault(); return undo() }
     if (e.target?.closest?.('input,textarea,select,dialog') || e.ctrlKey || e.metaKey || e.altKey) return
     active()
     const k = e.key
@@ -199,9 +322,11 @@ export async function openReader(app, id, root) {
     else if (k === 'Escape') {
       if (panel) { closePanel(); endSearch() }
       else if (marking) setMarking(false)
+      else if (writing) setWriting(false)
       else chrome()
     }
     else if (k === 'm') setMarking(!marking)
+    else if (k === 'e') setWriting(!writing)
     else if (k === 'b') toggleBookmark()
     else if (k === '/') { e.preventDefault(); openPanel('search') }
     else if ((k === '+' || k === '=') && reader.zoomBy) reader.zoomBy(1.2)
@@ -226,14 +351,14 @@ export async function openReader(app, id, root) {
   }
   async function addNote(n, extra = {}) {
     if (!n) return null
-    const note = { id: uid().slice(0, 12), star: false, note: '', created: store.clock(), ...n, ...extra }
-    reader.putNote(note)
+    const note = { ...base(), ...n, ...extra }
+    if (!closed) reader.putNote(note)
     await store.put(notePrefix + note.id, note)
     return note
   }
   const update = (n, change) => {
     const next = { ...n, ...change }
-    reader.putNote(next)
+    if (!closed) reader.putNote(next)
     store.put(notePrefix + n.id, next)
     return next
   }
@@ -242,7 +367,7 @@ export async function openReader(app, id, root) {
     store.remove(notePrefix + n.id)
     toast('Marcação apagada.', { action: 'Desfazer', onAction: () => addNote(n) })
   }
-  const dots = (current, pick) => el('div.swatches', {}, Object.entries(COLORS).map(([c, { hex, label }]) =>
+  const dots = (current, pick, palette = COLORS) => el('div.swatches', {}, Object.entries(palette).map(([c, { hex, label }]) =>
     el('button.swatch', { type: 'button', title: label, 'aria-label': label, 'aria-checked': c === current, style: { background: hex }, onclick: () => pick(c) })))
 
   reader.addEventListener('mark', ({ detail }) => { active(); addNote(detail) })
@@ -259,17 +384,62 @@ export async function openReader(app, id, root) {
     if (!n) return
     const star = iconButton('star', 'Trecho-chave', () => { n = update(n, { star: !n.star }); star.classList.toggle('on', n.star) })
     star.classList.toggle('on', n.star)
+    const own = n.type === 'ink' || n.type === 'typed'
+    if (own) return showPop({ left: x, top: y, width: 0, height: 0 }, el('div.row', {}, dots(n.color, c => { n = update(n, { color: c }); hidePop() }, INKS), star,
+      n.type === 'typed' && el('button.btn.small', { type: 'button', onclick: () => { hidePop(); editTyped(n) } }, 'Editar texto'),
+      n.text && iconButton('copy', 'Copiar texto', () => { navigator.clipboard?.writeText(n.text); hidePop(); toast('Texto copiado.', { ms: 2000 }) }),
+      iconButton('trash', 'Apagar anotação', () => { hidePop(); removeNote(n) })))
     showPop({ left: x, top: y, width: 0, height: 0 },
+      n.draw && el('div.pop-draw', {}, thumb(n.draw.strokes, n.draw.color)),
       n.note && el('p.pop-note', {}, n.note),
       el('div.row', {}, dots(n.color, c => { n = update(n, { color: c }); hidePop() }), star,
-        el('button.btn.small', { type: 'button', onclick: () => { hidePop(); editNote(n) } }, n.note ? 'Editar nota' : 'Anotar'),
+        el('button.btn.small', { type: 'button', onclick: () => { hidePop(); editNote(n) } }, n.note || n.draw ? 'Editar nota' : 'Anotar'),
         n.text && iconButton('copy', 'Copiar texto', () => { navigator.clipboard?.writeText(n.text); hidePop(); toast('Texto copiado.', { ms: 2000 }) }),
         iconButton('trash', 'Apagar marcação', () => { hidePop(); removeNote(n) })))
   })
-  function editNote(n) {
-    const area = el('textarea', { rows: 5, value: n.note, placeholder: 'Sua nota sobre este trecho', 'aria-label': 'Nota' })
-    const d = dialog('Nota', n.text && el('blockquote', {}, n.text), area, el('div.row.end', {},
-      el('button.btn.primary', { type: 'button', onclick: () => { update(n, { note: area.value.trim() }); d.close() } }, 'Salvar')))
+  /** Nota de um trecho, digitada ou à mão. Fechar de qualquer jeito também salva: nada se perde. */
+  function editNote(n, fresh) {
+    const area = el('textarea', { rows: 4, value: n.note, placeholder: 'Sua nota sobre este trecho', 'aria-label': 'Nota' })
+    const pad = inkPad(n.draw, app.prefs.ink)
+    const hand = el('div.hand', { hidden: !n.draw }, pad.node, el('button.btn.small', { type: 'button', onclick: () => pad.undo() }, icon('undo'), 'Desfazer traço'))
+    const open = el('button.btn.small', { type: 'button', hidden: Boolean(n.draw), onclick: () => { hand.hidden = false; open.hidden = true; area.blur() } }, icon('pen'), 'Escrever à mão')
+    let before = JSON.stringify([n.note, n.draw ?? null])
+    const d = dialog('Nota', n.text && el('blockquote', {}, n.text), area, hand, el('div.row.end', {}, open,
+      el('button.btn.primary', { type: 'button', onclick: () => d.close() }, 'Salvar')))
+    const save = commitOpen = () => {
+      const note = area.value.trim(), draw = pad.value, now = JSON.stringify([note, draw])
+      if (now === before) return
+      before = now
+      if (fresh) addNote(n, { note, draw })
+      else if (store.get(notePrefix + n.id)) update(store.get(notePrefix + n.id), { note, draw })
+      fresh = false
+    }
+    d.addEventListener('close', () => { if (commitOpen === save) commitOpen = null; save() })
+    area.focus()
+  }
+  /** Texto digitado direto na página. */
+  function editTyped(n, at) {
+    let size = n?.size ?? SIZES[app.prefs.inkSize].text, gone = false
+    const area = el('textarea', { rows: 4, value: n?.text ?? '', placeholder: 'Digite aqui', 'aria-label': 'Texto na página' })
+    const sizes = el('div.segmented', { role: 'radiogroup', 'aria-label': 'Tamanho do texto' }, SIZES.map((s, i) => el('button', { type: 'button', role: 'radio', 'aria-checked': s.text === size, onclick: e => {
+      size = s.text
+      for (const b of sizes.children) b.setAttribute('aria-checked', b === e.currentTarget)
+    } }, ['Pequeno', 'Médio', 'Grande'][i])))
+    const d = dialog(n ? 'Editar texto' : 'Escrever na página', area, sizes, el('div.row.end', {},
+      n && el('button.btn.danger', { type: 'button', onclick: () => { gone = true; d.close() } }, 'Apagar'),
+      el('button.btn.primary', { type: 'button', onclick: () => d.close() }, 'Salvar')))
+    const save = commitOpen = final => {
+      const text = area.value.trim(), old = n && store.get(notePrefix + n.id)
+      if (n && !old) return
+      if (gone || (old && !text)) return final && change([[n.id, null]])
+      if (!text || (old && old.text === text && old.size === size)) return
+      const [x, y] = old ? old.box : [at.x, at.y]
+      const box = !closed && reader.placeTyped({ x, y, text, size }) || old?.box || [x, y, 0.2, 0.03]
+      const where = old ?? { ...base(), type: 'typed', color: app.prefs.ink, page: at.page, label: at.label, fraction: at.fraction }
+      n = { ...where, text, size, rects: [], box }
+      change([[n.id, n]])
+    }
+    d.addEventListener('close', () => { if (commitOpen === save) commitOpen = null; save(true) })
     area.focus()
   }
 
@@ -317,16 +487,16 @@ export async function openReader(app, id, root) {
       let filter = panel.dataset.filter ?? ''
       const body = el('div')
       const draw = () => {
-        const shown = list.filter(n => !filter || (filter === 'star' ? n.star : n.color === filter))
-        body.replaceChildren(...shown.map(n => el('button.note-item', { type: 'button', style: { borderColor: COLORS[n.color]?.hex }, onclick: () => go(() => reader.goToNote(n)) },
-          el('span.note-text', {}, n.star && '★ ', n.text || 'Marcação sobre a imagem'), n.note && el('span.note-comment', {}, n.note), el('small', {}, placeOf(n) || percent(n.fraction)))))
-        if (!shown.length) body.append(el('p.empty', {}, list.length ? 'Nenhuma marcação com esse filtro.' : 'Ainda não há marcações. Selecione um texto, ou use a caneta no alto da tela.'))
+        const shown = list.filter(n => !filter || (filter === 'star' ? n.star : filter === 'own' ? n.type === 'ink' || n.type === 'typed' || n.note || n.draw : n.color === filter))
+        body.replaceChildren(...shown.map(n => el('button.note-item', { type: 'button', style: { borderColor: hexOf(n) }, onclick: () => go(() => reader.goToNote(n)) },
+          el('span.note-text', {}, n.star && '★ ', n.type === 'ink' ? thumb(n.strokes, n.color) : n.text || 'Marcação sobre a imagem'), n.draw && thumb(n.draw.strokes, n.draw.color), n.note && el('span.note-comment', {}, n.note), el('small', {}, placeOf(n) || percent(n.fraction)))))
+        if (!shown.length) body.append(el('p.empty', {}, list.length ? 'Nenhuma marcação com esse filtro.' : 'Ainda não há marcações. Selecione um texto, ou use o marca-texto e a caneta no alto da tela.'))
       }
       const chip = (k, label, hex) => el('button.chip', { type: 'button', 'aria-pressed': filter === k, onclick: () => { filter = filter === k ? '' : k; panel.dataset.filter = filter; renderPanel() } }, hex && el('i', { style: { background: hex } }), label)
       if (pages.length) panel.append(el('h3', {}, 'Páginas marcadas'), ...pages.map(n => el('div.bookmark-item', {},
         el('button', { type: 'button', onclick: () => go(() => reader.goToPosition(n.pos)) }, where(n.pos)),
         iconButton('trash', 'Remover página marcada', () => store.remove(notePrefix + n.id)))))
-      if (list.length) panel.append(el('div.chips', {}, chip('star', '★ Trechos-chave'), Object.entries(COLORS).map(([k, c]) => chip(k, c.label, c.hex))))
+      if (list.length) panel.append(el('div.chips', {}, chip('star', '★ Trechos-chave'), chip('own', 'Escritos'), Object.entries(COLORS).map(([k, c]) => chip(k, c.label, c.hex))))
       panel.append(body)
       draw()
       if (list.length) panel.append(el('div.row.panel-foot', {},
@@ -378,7 +548,7 @@ export async function openReader(app, id, root) {
       const out = el('output', {}, fmt(app.prefs[key]))
       return el('label.field', {}, el('span', {}, label, ' ', out), el('input', { type: 'range', min, max, step, value: app.prefs[key], oninput: e => { out.textContent = fmt(+e.target.value); set({ [key]: +e.target.value }) } }))
     }
-    const toggle = (label, key) => el('label.check', {}, el('input', { type: 'checkbox', checked: app.prefs[key], onchange: e => { set({ [key]: e.target.checked }); reader.setPenMarks(app.prefs.penMarks) } }), label)
+    const toggle = (label, key) => el('label.check', {}, el('input', { type: 'checkbox', checked: Boolean(app.prefs[key]), onchange: e => { set({ [key]: e.target.checked }); reader.setPenMarks(app.prefs.penMarks); applyWriting() } }), label)
     dialog('Aparência',
       choice('Tema', 'theme', [['auto', 'Automático'], ...Object.values(THEMES).map(t => [t.id, t.name])]),
       reader.kind === 'reflow' && reader.scrollable ? [
@@ -393,7 +563,7 @@ export async function openReader(app, id, root) {
         choice('Ajuste da página', 'fit', [['page', 'Página inteira'], ['width', 'Largura']]),
         book.format === 'pdf' && toggle('Escurecer PDF nos temas escuros', 'invertPDF'),
       ] : null,
-      toggle('Caneta (S Pen) marca sem ativar o marca-texto', 'penMarks'), toggle('Manter a tela acesa', 'wakeLock'))
+      toggle('Caneta (S Pen) marca sem ativar o marca-texto', 'penMarks'), paged && toggle('Ao escrever, só a caneta risca; o dedo rola e amplia', 'penOnly'), toggle('Manter a tela acesa', 'wakeLock'))
   }
 
   /* ---------- início ---------- */
@@ -403,7 +573,7 @@ export async function openReader(app, id, root) {
   let lock = null
   const wake = async () => { try { if (app.prefs.wakeLock && !document.hidden) lock = await navigator.wakeLock?.request('screen') } catch { /* opcional */ } }
   const onVisibility = () => {
-    if (document.hidden) { flush(); saveTime(); sync.flush(); return }
+    if (document.hidden) { flush(); saveTime(); sync.flush(); if (writing) sync.run().catch(() => {}); return }
     active()
     lastMove = 0 // voltou ao aparelho: a leitura mais recente, de onde for, manda
     wake()
@@ -416,6 +586,7 @@ export async function openReader(app, id, root) {
     flush()
     saveTime()
     closed = true
+    sync.calm = 0
     clearInterval(ticker)
     clearInterval(poll)
     store.removeEventListener('change', onStore)
@@ -452,7 +623,7 @@ export async function openReader(app, id, root) {
   const shown = marks()
   sync.run().catch(() => {}) // a posição de outro aparelho pode chegar enquanto abre
   try {
-    const opening = reader.open(blob, book.format, { position: start, prefs: app.prefs, theme: themeOf(app.prefs), notes: shown })
+    const opening = reader.open(blob, book.format, { position: start, prefs: app.prefs, theme: themeOf(app.prefs), notes: shown, view: loadView(id) })
     opening.catch(() => {})
     await Promise.race([opening, left_])
   } catch (e) {
@@ -464,6 +635,7 @@ export async function openReader(app, id, root) {
     return () => {}
   }
   if (closed) return cleanup
+  ready = true
   reader.setPenMarks(app.prefs.penMarks)
   store.addEventListener('change', onStore)
   // marcações que chegaram ou saíram enquanto o livro abria

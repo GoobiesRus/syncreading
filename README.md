@@ -4,6 +4,8 @@ Leitor de livros que sempre abre na posição exata em que você parou, no celul
 
 - **Formatos:** EPUB, MOBI, AZW3, FB2, PDF, CBZ, TXT, HTML, Markdown e DOCX, sem DRM
 - **Marca-texto** com dedo, mouse ou caneta, em quatro cores, com notas, trechos-chave e exportação em Markdown
+- **Escrita** à mão (caneta ou dedo) e digitada direto na página do PDF; no EPUB, presa à palavra escolhida
+- O zoom de cada livro fica guardado em cada aparelho
 - Funciona offline, com temas, busca, sumário e tempo de leitura
 
 Instalação: [docs/INSTALAR.md](docs/INSTALAR.md)

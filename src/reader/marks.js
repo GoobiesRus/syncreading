@@ -100,7 +100,7 @@ export const rangeText = range => {
   return parts.join('').replace(/\s+/g, ' ').trim()
 }
 
-export function drawMark(rects, { color, star, note }) {
+export function drawMark(rects, { color, star, note, draw }) {
   const g = svg('g', { class: 'mark' })
   const fill = COLORS[color]?.hex ?? COLORS.yellow.hex
   const paint = svg('g', { fill })
@@ -110,7 +110,7 @@ export function drawMark(rects, { color, star, note }) {
     x: r.left - 1, y: r.top, width: r.width + 2, height: r.height, rx: Math.min(4, r.height / 5),
   }))
   g.append(paint)
-  if ((star || note) && rects.length) {
+  if ((star || note || draw) && rects.length) {
     const r = rects[0]
     const t = svg('text', { x: r.left - 2, y: r.top + 4, 'text-anchor': 'end', 'font-size': 13, fill: star ? '#e0a100' : fill })
     t.textContent = star ? '★' : '●'

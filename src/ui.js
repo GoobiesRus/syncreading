@@ -17,6 +17,7 @@ export function el(spec, props = {}, ...children) {
 const PATHS = {
   back: 'M15 5l-7 7 7 7', close: 'M6 6l12 12M18 6L6 18', plus: 'M12 5v14M5 12h14', search: 'M11 4a7 7 0 100 14 7 7 0 000-14zM16 16l4 4',
   list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01', gear: 'M12 9a3 3 0 100 6 3 3 0 000-6zM12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.2 2.2M16.2 16.2l2.2 2.2M18.4 5.6l-2.2 2.2M7.8 16.2l-2.2 2.2',
+  marker: 'M9 13l8-9 4 4-9 8zM9 13l-3 5h5l1-2M4 21h16', eraser: 'M9 19l-5-5 9-10 7 7-7 8zM9 19h11M8.500 9.500l7 6.500', undo: 'M9 6L4 11l5 5M4 11h10a5 5 0 010 9h-3', type: 'M5 8V5h14v3M12 5v14M9 19h6',
   pen: 'M14 5l5 5-9 9H5v-5zM12 7l5 5', bookmark: 'M7 4h10v16l-5-4-5 4z', more: 'M12 6h.01M12 12h.01M12 18h.01', cloud: 'M7 18a4 4 0 010-8 5 5 0 019.6-1.3A4.5 4.5 0 0117 18z',
   down: 'M12 4v11M7 11l5 5 5-5M5 20h14', check: 'M5 12l5 5 9-10', star: 'M12 4l2.5 5.2 5.7.8-4.1 4 1 5.6L12 17l-5.1 2.6 1-5.6-4.1-4 5.7-.8z',
   trash: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13', copy: 'M9 9h10v11H9zM5 15V4h10', off: 'M4 4l16 16M7 18a4 4 0 010-8M10 6a5 5 0 016.6 2.7A4.5 4.5 0 0120 15', text: 'M4 18l5-12 5 12M6 14h6M15 18l3-7 3 7M16 16h4',

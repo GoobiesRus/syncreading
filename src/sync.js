@@ -63,8 +63,9 @@ export class Sync extends EventTarget {
     this.call = null
     this.state = { state: 'off' }
     this.lastOk = 0
+    this.calm = 0 // enquanto se escreve à mão, espera mais entre envios: cada traço é uma mudança
     store.addEventListener('change', e => {
-      if (e.detail.source === 'local') this.schedule(1500)
+      if (e.detail.source === 'local') this.schedule(this.calm || 1500)
     })
   }
   connect(call) { this.call = call; if (!call) this.#status('off') }
@@ -129,6 +130,7 @@ export class Sync extends EventTarget {
       }
       await store.backend.setKV('cursor', { epoch: res.epoch, cursor: res.cursor })
       if (!store.dirty().length) return
+      if (this.calm) return this.schedule(this.calm)
       if (this.#again) continue
     }
   }

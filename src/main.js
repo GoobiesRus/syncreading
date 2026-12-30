@@ -11,7 +11,21 @@ const guessName = () => {
   if (/iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return 'iPad'
   if (/iPhone/.test(ua)) return 'iPhone'
   if (/Android/.test(ua)) return /Mobile/.test(ua) ? 'celular' : 'tablet'
+  // tablets Samsung e o modo "site para computador" se apresentam como Linux ou Windows
+  if (navigator.userAgentData?.platform === 'Android' || (/X11; Linux/.test(ua) && navigator.maxTouchPoints > 1)) return 'tablet'
   return 'computador'
+}
+
+/** Uma sincronização por vez entre as janelas. Uma janela pausada não segura as outras por mais de 20 s. */
+async function oneAtATime(fn) {
+  if (!navigator.locks) return fn()
+  let started = false
+  const go = () => { started = true; return fn() }
+  try { return await navigator.locks.request('syncreading-sync', { signal: AbortSignal.timeout(20000) }, go) }
+  catch (e) {
+    if (!started) return navigator.locks.request('syncreading-sync', { steal: true }, go)
+    throw e.name === 'AbortError' ? Object.assign(new Error('lock'), { code: 'offline' }) : e
+  }
 }
 
 const MESSAGES = {
@@ -37,8 +51,7 @@ class App extends EventTarget {
     }
     this.prefs = { ...DEFAULTS, ...await this.store.backend.getKV('prefs') }
     applyTheme(this.prefs)
-    const lock = fn => navigator.locks ? navigator.locks.request('syncreading-sync', fn) : fn()
-    this.sync = new Sync(this.store, { lock })
+    this.sync = new Sync(this.store, { lock: oneAtATime })
     this.sync.addEventListener('epoch', () => this.store.backend.setKV('verifyUploads', true))
     // posição de outro aparelho que a daqui substituiu: oferece quando o livro abrir
     this.offers = await this.store.backend.getKV('offers') ?? {}
@@ -46,7 +59,7 @@ class App extends EventTarget {
       for (const { k, v } of e.detail.records) if (k.startsWith('pos:') && v) this.offers[k.slice(4)] = v
       this.store.backend.setKV('offers', { ...this.offers })
     })
-    for (const id of await this.store.backend.fileIds()) if (!this.store.get(`book:${id}`)) await this.store.backend.delFile(id)
+    for (const id of await this.store.backend.fileIds()) if (this.store.record(`book:${id}`)?.d) await this.store.backend.delFile(id)
     this.store.addEventListener('change', e => {
       if (e.detail.source === 'local') return
       for (const k of e.detail.keys) if (k.startsWith('book:') && this.store.record(k)?.d && this.openBook !== k.slice(5)) this.store.backend.delFile(k.slice(5))
@@ -200,9 +213,19 @@ class App extends EventTarget {
 }
 
 const root = document.getElementById('app')
-const app = await new App().init()
 let close = () => {}, turn = 0, reloadNext = false
-
+keepUpdated()
+const stuck = setTimeout(() => {
+  root.replaceChildren(el('section.welcome', {}, el('h2', {}, 'O SyncReading está preso em outra janela'),
+    el('p', {}, 'O navegador pausou outra janela do app antes de ela terminar de gravar. Feche as outras abas e janelas do SyncReading e tente de novo. O que já foi sincronizado está no seu Drive.'),
+    el('button.btn.primary', { type: 'button', onclick: async () => {
+      const reg = await navigator.serviceWorker?.getRegistration()
+      reg?.waiting?.postMessage('update')
+      setTimeout(() => location.reload(), 300)
+    } }, 'Tentar de novo')))
+}, 6000)
+const app = await new App().init()
+clearTimeout(stuck)
 async function route() {
   if (reloadNext) return location.reload()
   const mine = ++turn
@@ -249,7 +272,9 @@ window.launchQueue?.setConsumer(async ({ files }) => {
   if (id && files.length === 1) location.hash = `#/livro/${id}`
 })
 
-if ('serviceWorker' in navigator && import.meta.env.PROD) {
+/** Antes de abrir o banco: mesmo com o app preso, uma versão nova consegue entrar. */
+async function keepUpdated() {
+  if (!('serviceWorker' in navigator) || !import.meta.env.PROD) return
   // vale para todas as janelas abertas; com um livro na tela, espera a pessoa sair dele
   if (navigator.serviceWorker.controller) navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (location.hash.startsWith('#/livro')) reloadNext = true

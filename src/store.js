@@ -13,21 +13,28 @@ export async function idbBackend(name = 'syncreading') {
       d.createObjectStore('kv')
     },
   })
+  /**
+   * Faz os pedidos e já manda concluir. Sem o commit() explícito, a conclusão depende desta janela
+   * continuar viva: se o navegador a pausa nesse instante, o banco fica preso para todas as outras.
+   */
+  const run = async (name, mode, ask) => {
+    const tx = db.transaction(name, mode)
+    const asked = ask(tx.store)
+    tx.commit()
+    return (await Promise.all([asked, tx.done]))[0]
+  }
+  const read = (name, ask) => run(name, 'readonly', ask), write = (name, ask) => run(name, 'readwrite', ask)
   return {
-    loadAll: () => db.getAll('records'),
-    saveMany: async recs => {
-      const tx = db.transaction('records', 'readwrite')
-      for (const r of recs) tx.store.put(r)
-      await tx.done
-    },
-    readOne: k => db.get('records', k),
-    getKV: k => db.get('kv', k),
-    setKV: (k, v) => db.put('kv', v, k),
-    delKV: k => db.delete('kv', k),
-    getFile: id => db.get('files', id),
-    putFile: (id, blob) => db.put('files', blob, id),
-    delFile: id => db.delete('files', id),
-    fileIds: () => db.getAllKeys('files'),
+    loadAll: () => read('records', s => s.getAll()),
+    saveMany: recs => write('records', s => Promise.all(recs.map(r => s.put(r)))),
+    readOne: k => read('records', s => s.get(k)),
+    getKV: k => read('kv', s => s.get(k)),
+    setKV: (k, v) => write('kv', s => s.put(v, k)),
+    delKV: k => write('kv', s => s.delete(k)),
+    getFile: id => read('files', s => s.get(id)),
+    putFile: (id, blob) => write('files', s => s.put(blob, id)),
+    delFile: id => write('files', s => s.delete(id)),
+    fileIds: () => read('files', s => s.getAllKeys()),
   }
 }
 
